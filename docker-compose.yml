@@ -1,0 +1,12 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - OWNER_NAME=${OWNER_NAME:-甜筒}
+      - ELECTRICITY_PRICE_CNY=${ELECTRICITY_PRICE_CNY:-1.5}
+      - BACKFILL_START=${BACKFILL_START:-}
+      - REPORT_TOKEN=${REPORT_TOKEN:-}

@@ -1,0 +1,1 @@
+{"description":"房间温湿度看板：每15分钟上报米家除湿机温湿度，趋势/能效比/电量估计/除湿建议。零依赖 Node，clone 后一条命令跑起来。","engines":{"node":">=20.0.0"},"name":"room-climate-dashboard","private":true,"scripts":{"start":"node server/index.mjs","test":"node scripts/smoke.mjs"},"type":"module","version":"1.0.0"}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>房间温湿度看板</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:#faf6ef; color:#3a332a; margin:0; padding:20px; }
+  main { max-width: 880px; margin: 0 auto; }
+  .card { background:#fffdf8; border:1px solid #eadfca; border-radius:16px; padding:18px 20px; margin:14px 0; box-shadow:0 2px 10px rgba(120,90,40,.06); }
+  .big { font-size:64px; font-weight:700; line-height:1; }
+  .muted { color:#8a7d68; font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  button { border:1px solid #d8c9a8; background:#fff; border-radius:999px; padding:6px 16px; cursor:pointer; }
+  button.active { background:#b98a44; color:#fff; border-color:#b98a44; }
+  svg { width:100%; height:180px; }
+  li { margin:6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">房间温湿度看板</h1>
+  <p class="muted" id="seed-note"></p>
+  <section class="card">
+    <div class="muted">当前湿度（除湿机实时读数）</div>
+    <div class="big"><span id="humidity">--</span><small style="font-size:28px">%</small></div>
+    <div id="zone"></div>
+    <div class="muted" id="latest-meta"></div>
+  </section>
+  <section class="card">
+    <button id="btn-24h" class="active">24 小时</button>
+    <button id="btn-7d">7 天</button>
+    <h3>湿度趋势</h3><div id="chart-humidity"></div>
+    <h3>温度趋势</h3><div id="chart-temperature"></div>
+    <div class="muted" id="stats"></div>
+  </section>
+  <section class="card"><h3>除湿建议</h3><ul id="tips"></ul></section>
+  <section class="grid">
+    <div class="card"><h3>除湿能效比</h3><div id="efficiency"></div></div>
+    <div class="card"><h3>电量消耗估计</h3><div id="energy"></div></div>
+    <div class="card"><h3>总耗电量</h3><div id="total"></div></div>
+  </section>
+</main>
+<script src="/client/app.js"></script>
+</body>
+</html>
