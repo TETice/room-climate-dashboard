@@ -1,17 +1,38 @@
 // 看板前端：只展示，不控制设备。数据来自 /api/dashboard。
 let data = null, range = '24h', loadedAt;
+let clearTrendReading = () => {};
 const $ = id => document.getElementById(id);
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /**
- * 按所选时段绘制湿度或温度曲线，两张图共用时间刻度。
+ * 将一条采集记录整理成提示卡和键盘播报共用的内容。
+ * @param {object} reading 同一时刻的湿度和温度记录
+ * @returns {{time: string, humidity: string, temperature: string}} 采集时间和带单位的读数
+ */
+function describeReading(reading) {
+  return {
+    time: `${dateFormat.format(reading.ts)} ${timeFormat.format(reading.ts)}`,
+    humidity: reading.humidity == null ? '—' : `${reading.humidity}%`,
+    temperature: reading.temperature == null ? '—' : `${reading.temperature}°C`
+  };
+}
+
+/**
+ * 绘制所选时段的曲线，并将鼠标、点按和键盘选中的读数交给两张图同步标记。
+ * @param {HTMLElement} container 曲线和读数提示的容器
  * @param {object[]} rows 时段内按时间排序的上报记录
  * @param {string} key 读数字段，humidity 为湿度，temperature 为温度
  * @param {number} end 时段结束时间戳
- * @returns {string} 趋势图或数据不足时的提示
+ * @param {function} inspect 同步选中记录和读数提示的入口
+ * @returns {function|undefined} 有趋势数据时，返回更新图上标记的方法
  */
-function chart(rows, key, end) {
+function renderChart(container, rows, key, end, inspect) {
   const pts = rows.filter(r => r[key] != null);
-  if (pts.length < 2) return '<p class="muted plot-empty">暂无足够记录</p>';
+  if (pts.length < 2) {
+    container.innerHTML = '<p class="muted plot-empty">暂无足够记录</p>';
+    return;
+  }
 
   const humidity = key === 'humidity';
   const W = 360, H = 136, left = 43, right = 10, top = 11, bottom = 110;
@@ -30,12 +51,23 @@ function chart(rows, key, end) {
   const X = t => left + (t - start) / (end - start) * (W - left - right);
   const Y = v => bottom - (v - y0) / (y1 - y0) * (bottom - top);
 
-  // 相邻有效读数间隔超过 1 小时就断开曲线，不补点。
+  // 本项读数缺失，或两次有效读数相隔超过 1 小时，都会断开曲线。
+  const maxGap = 3600e3;
+  const segmentStarts = new Set();
   let d = '', prev = null;
-  for (const r of pts) {
-    d += (prev == null || r.ts - prev > 3600e3 ? 'M' : 'L') + X(r.ts).toFixed(1) + ' ' + Y(r[key]).toFixed(1) + ' ';
+  for (const r of rows) {
+    if (r[key] == null) {
+      prev = null;
+      continue;
+    }
+    const newSegment = prev == null || r.ts - prev > maxGap;
+    if (newSegment) segmentStarts.add(r);
+    d += (newSegment ? 'M' : 'L') + X(r.ts).toFixed(1) + ' ' + Y(r[key]).toFixed(1) + ' ';
     prev = r.ts;
   }
+  // 两侧都是缺口的真实读数仍以独立圆点显示。
+  const isolated = pts.filter((r, i) => segmentStarts.has(r) && (i === pts.length - 1 || segmentStarts.has(pts[i + 1])))
+    .map(r => `<circle class="chart-sample" cx="${X(r.ts)}" cy="${Y(r[key])}" r="2.5"/>`).join('');
   const grid = ticks.map(v => {
     const y = Y(v);
     const reference = humidity && (v === 40 || v === 50);
@@ -43,8 +75,6 @@ function chart(rows, key, end) {
     return `<line class="${lineClass}" x1="${left}" x2="${W - right}" y1="${y}" y2="${y}"/>` +
       `<text x="${left - 6}" y="${y + 4}" text-anchor="end">${v}${humidity ? '%' : '°'}</text>`;
   }).join('');
-  const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
-  const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
   const labels = [start, (start + end) / 2, end].map((time, i) => {
     const date = dateFormat.format(time);
     const label = range === '7d' ? date : i === 1 ? timeFormat.format(time) : `${date} ${timeFormat.format(time)}`;
@@ -52,11 +82,116 @@ function chart(rows, key, end) {
   }).join('');
   const label = humidity ? '湿度趋势' : '温度趋势';
   const unit = humidity ? '%' : '°C';
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">` +
-    `<desc>最低 ${low}${unit}，最高 ${high}${unit}</desc>` +
+  container.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}" tabindex="0">` +
+    `<desc>最低 ${low}${unit}，最高 ${high}${unit}。按左右方向键查看读数，按 Esc 关闭。</desc>` +
     `<g class="chart-axis">${grid}${labels}</g>` +
     `<path class="chart-line" d="${d}" fill="none" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` +
-    '</svg>';
+    isolated +
+    `<g class="chart-probe" aria-hidden="true" hidden><line y1="${top}" y2="${bottom}" vector-effect="non-scaling-stroke"/><circle r="4"/></g>` +
+    `<rect class="chart-hit-area" x="${left}" y="${top}" width="${W - left - right}" height="${bottom - top}"/>` +
+    '</svg><div class="chart-tooltip" aria-hidden="true" hidden><time></time><div class="chart-tooltip-values">' +
+    '<span>湿度<strong data-humidity-value></strong></span><span>温度<strong data-temperature-value></strong></span></div></div>';
+
+  const svg = container.querySelector('svg');
+  const probe = svg.querySelector('.chart-probe');
+  const marker = probe.querySelector('circle');
+  const hitArea = svg.querySelector('.chart-hit-area');
+  const tooltip = container.querySelector('.chart-tooltip');
+  const tooltipTime = tooltip.querySelector('time');
+  const tooltipHumidity = tooltip.querySelector('[data-humidity-value]');
+  const tooltipTemperature = tooltip.querySelector('[data-temperature-value]');
+  let selectedIndex = pts.length - 1;
+
+  /**
+   * 选中最接近指针的实际采集点，缺口中间收起提示。
+   * @param {PointerEvent} event 鼠标移动或手机点按事件
+   */
+  function inspectPointer(event) {
+    const box = svg.getBoundingClientRect();
+    const x = (event.clientX - box.left) * W / box.width;
+    const nextIndex = pts.findIndex(r => X(r.ts) >= x);
+    const beforeIndex = nextIndex < 0 ? pts.length - 1 : nextIndex - 1;
+    const before = pts[beforeIndex];
+    const after = pts[nextIndex];
+    const useAfter = !before || (after && X(after.ts) - x < x - X(before.ts));
+    const index = useAfter ? nextIndex : beforeIndex;
+    const pixelsPerUnit = box.width / W;
+    const distance = Math.abs(X(pts[index].ts) - x) * pixelsPerUnit;
+    const inGap = before && after && segmentStarts.has(after);
+    const endTolerance = inGap ? Math.min(6, (X(after.ts) - X(before.ts)) * pixelsPerUnit / 4) : 6;
+    if ((!before || !after || inGap) && distance > endTolerance) {
+      inspect();
+      return;
+    }
+    selectedIndex = index;
+    inspect(pts[index], container);
+  }
+
+  hitArea.onpointermove = event => { if (event.pointerType !== 'touch') inspectPointer(event); };
+  hitArea.onpointerdown = event => { if (event.pointerType === 'touch') inspectPointer(event); };
+  hitArea.onpointerleave = event => { if (event.pointerType !== 'touch') inspect(); };
+  hitArea.onpointercancel = () => inspect();
+  svg.onfocus = () => { if (svg.matches(':focus-visible')) inspect(pts[selectedIndex], container, true); };
+  svg.onblur = () => inspect();
+  svg.onkeydown = event => {
+    switch (event.key) {
+      case 'ArrowLeft': selectedIndex = Math.max(0, selectedIndex - 1); break;
+      case 'ArrowRight': selectedIndex = Math.min(pts.length - 1, selectedIndex + 1); break;
+      case 'Home': selectedIndex = 0; break;
+      case 'End': selectedIndex = pts.length - 1; break;
+      case 'Escape': inspect(); return;
+      default: return;
+    }
+    event.preventDefault();
+    inspect(pts[selectedIndex], container, true);
+  };
+
+  /**
+   * 更新本图的时间线和数据点，只在正在查看的曲线上显示提示卡。
+   * @param {object|undefined} reading 选中的实际记录，未选中时清除标记
+   * @param {HTMLElement} activeContainer 当前操作的曲线容器
+   * @param {object} details 两项读数的显示文本
+   */
+  return function showReading(reading, activeContainer, details) {
+    if (!reading) {
+      tooltip.hidden = true;
+      probe.setAttribute('hidden', '');
+      return;
+    }
+
+    const pointX = X(reading.ts);
+    probe.setAttribute('transform', `translate(${pointX} 0)`);
+    probe.removeAttribute('hidden');
+    marker.toggleAttribute('hidden', reading[key] == null);
+    if (reading[key] != null) marker.setAttribute('cy', Y(reading[key]));
+    tooltip.hidden = activeContainer !== container;
+    if (tooltip.hidden) return;
+
+    tooltipTime.dateTime = new Date(reading.ts).toISOString();
+    tooltipTime.textContent = details.time;
+    tooltipHumidity.textContent = details.humidity;
+    tooltipTemperature.textContent = details.temperature;
+
+    // 优先在数据点右侧显示；两侧都放不下时，放到点的上方或下方。
+    const box = svg.getBoundingClientRect();
+    const surface = container.getBoundingClientRect();
+    const markerLeft = box.left - surface.left + pointX * box.width / W;
+    const markerTop = box.top - surface.top + Y(reading[key]) * box.height / H;
+    const plotTop = box.top - surface.top + top * box.height / H;
+    const plotBottom = box.top - surface.top + bottom * box.height / H;
+    const offset = 12;
+    const width = tooltip.offsetWidth, height = tooltip.offsetHeight;
+    const rightFits = markerLeft + offset + width <= surface.width;
+    const leftFits = markerLeft - offset - width >= 0;
+    let left = rightFits ? markerLeft + offset : markerLeft - offset - width;
+    let tooltipTop = markerTop - height / 2;
+    if (!rightFits && !leftFits) {
+      left = Math.max(0, Math.min(markerLeft - width / 2, surface.width - width));
+      tooltipTop = markerTop >= plotTop + height + offset ? markerTop - height - offset : markerTop + offset;
+    }
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${Math.max(plotTop, Math.min(tooltipTop, plotBottom - height))}px`;
+  };
 }
 
 /**
@@ -68,8 +203,23 @@ function renderTrend() {
   if (!data) return;
   const rows = range === '24h' ? data.series24h : data.series7d;
   const end = Math.max(loadedAt, rows.at(-1)?.ts ?? 0);
-  $('chart-humidity').innerHTML = chart(rows, 'humidity', end);
-  $('chart-temperature').innerHTML = chart(rows, 'temperature', end);
+  const readouts = [];
+  // 两张图用同一条采集记录定位，另一项缺测时只显示时间线。
+  const inspect = (reading, activeContainer, announce = false) => {
+    const details = reading ? describeReading(reading) : null;
+    readouts.forEach(show => show?.(reading, activeContainer, details));
+    if (!details || announce) {
+      $('trend-announcement').textContent = details
+        ? `${details.time}，湿度 ${details.humidity}，温度 ${details.temperature}`
+        : '';
+    }
+  };
+  readouts.push(
+    renderChart($('chart-humidity'), rows, 'humidity', end, inspect),
+    renderChart($('chart-temperature'), rows, 'temperature', end, inspect)
+  );
+  clearTrendReading = inspect;
+  $('trend-announcement').textContent = '';
   const s = range === '24h' ? data.stats24 : data.stats7d;
   $('stats').hidden = !s;
   if (s) {
@@ -78,6 +228,25 @@ function renderTrend() {
     $('min-humidity').textContent = `${s.humidity.min}%`;
     $('below-mite-line').textContent = `${s.belowMiteLinePct}%`;
   }
+}
+
+/**
+ * 真实读数超过两个采集周期未更新时，提醒用户正在查看最近一次记录。
+ */
+function renderReadingAge() {
+  if (!data) return;
+  const minutes = data.latest ? Math.floor((Date.now() - data.latest.ts) / 60000) : 0;
+  const stale = !data.seeded && minutes >= 30;
+  const badge = $('stale-note');
+  badge.hidden = !stale;
+  if (stale) {
+    const age = minutes >= 1440 ? `${Math.floor(minutes / 1440)} 天`
+      : minutes >= 60 ? `${Math.floor(minutes / 60)} 小时` : `${minutes} 分钟`;
+    badge.textContent = `${age}未更新`;
+  }
+  $('humidity-label').textContent = stale ? '最近湿度' : '当前湿度';
+  $('temperature-label').textContent = stale ? '最近温度' : '当前温度';
+  $('advice-title').textContent = stale ? '上次建议' : '除湿建议';
 }
 
 /**
@@ -106,6 +275,7 @@ function render() {
   $('latest-meta').textContent = l
     ? `除湿机 · ${new Date(l.ts).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`
     : '暂无读数';
+  renderReadingAge();
 
   const [tip, ...moreTips] = data.recommendations;
   $('advice').hidden = false;
@@ -133,15 +303,45 @@ function render() {
 
 $('btn-24h').onclick = () => { range = '24h'; renderTrend(); };
 $('btn-7d').onclick = () => { range = '7d'; renderTrend(); };
-fetch('/api/dashboard').then(r => {
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
-}).then(d => {
-  data = d;
-  loadedAt = Date.now();
-  render();
-}).catch(() => {
-  $('latest-meta').textContent = '加载失败，请刷新重试';
-  $('chart-humidity').textContent = '';
-  $('chart-temperature').textContent = '';
+document.addEventListener('pointerdown', event => {
+  if (!event.target.closest('.chart-hit-area')) clearTrendReading();
 });
+
+/**
+ * 请求最新的看板数据。刷新失败时继续显示已加载的读数，并提示可以重试。
+ */
+async function loadDashboard() {
+  const refresh = $('refresh-dashboard');
+  if (refresh.getAttribute('aria-busy') === 'true') return;
+  refresh.setAttribute('aria-busy', 'true');
+  const request = new AbortController();
+  const timeout = setTimeout(() => request.abort(), 10000);
+  try {
+    const response = await fetch('/api/dashboard', { cache: 'no-store', signal: request.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    data = await response.json();
+    loadedAt = Date.now();
+    $('refresh-error').hidden = true;
+    render();
+  } catch {
+    if (data) {
+      $('refresh-error').hidden = false;
+    } else {
+      $('latest-meta').textContent = '加载失败，请刷新重试';
+      $('chart-humidity').textContent = '';
+      $('chart-temperature').textContent = '';
+    }
+  } finally {
+    clearTimeout(timeout);
+    refresh.removeAttribute('aria-busy');
+  }
+}
+
+$('refresh-dashboard').onclick = loadDashboard;
+// 页面在前台时每分钟尝试更新，正在对照曲线时等下一轮再刷新。
+setInterval(() => {
+  if (document.hidden) return;
+  renderReadingAge();
+  if (!document.querySelector('.chart-tooltip:not([hidden])')) loadDashboard();
+}, 60000);
+loadDashboard();
