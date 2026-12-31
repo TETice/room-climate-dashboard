@@ -17,6 +17,7 @@ export function seedReadings() {
       error: null,
       sample: true,
     });
+    rows.push({ ts, source: 'air-conditioner', on: dayPhase > 0, sample: true });
   }
   return rows;
 }

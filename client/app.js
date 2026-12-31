@@ -250,6 +250,32 @@ function renderReadingAge() {
 }
 
 /**
+ * 展示近七个北京时间自然日的分设备用电、每日明细与已记录合计。
+ * 未接入的设备显示缺测提示，所有合计只包含已知开关状态覆盖的时段。
+ */
+function renderHouseholdEnergy() {
+  const energy = data.householdEnergy;
+  const amount = value => value == null ? '—' : value.toFixed(2);
+  $('household-period').textContent = `${energy.startDate.slice(5).replace('-', '/')}—${energy.endDate.slice(5).replace('-', '/')}`;
+  $('household-kwh').textContent = amount(energy.total.kwh);
+  $('household-coverage').textContent = energy.total.complete ? '空调 + 除湿机' : '空调 + 除湿机 · 数据不完整';
+  $('household-cost').textContent = energy.total.costCny == null ? '暂无记录' : `约 ¥${amount(energy.total.costCny)}`;
+  for (const device of energy.devices) {
+    const prefix = device.source === 'air-conditioner' ? 'ac' : 'dehumidifier';
+    $(`${prefix}-kwh`).textContent = amount(device.kwh);
+    $(`${prefix}-cost`).textContent = device.kwh == null ? '待上报' : '';
+    $(`${prefix}-cost`).hidden = device.kwh != null;
+    $(`${prefix}-coverage`).textContent = `${device.powerW} W · 已记录 ${device.knownHours} 小时 · 开机 ${device.runtimeHours} 小时${device.complete ? '' : ' · 记录不完整'}`;
+  }
+  $('household-days').innerHTML = energy.daily.map(day => {
+    const [ac, dehumidifier] = day.devices;
+    return `<tr><th scope="row"><time datetime="${day.date}">${day.date.slice(5).replace('-', '/')}</time>${day.date === energy.endDate ? ' 今天' : ''}</th>` +
+      `<td>${amount(ac.kwh)}</td><td>${amount(dehumidifier.kwh)}</td><td><strong>${amount(day.total.kwh)}</strong>${day.total.complete || day.total.kwh == null ? '' : '*'}</td></tr>`;
+  }).join('');
+  $('household-energy').hidden = false;
+}
+
+/**
  * 展示最新读数、湿度刻度、首条除湿建议和设备用电信息。
  */
 function render() {
@@ -298,6 +324,7 @@ function render() {
   $('total').innerHTML = `<p><strong>${t.kwh} 度</strong> · ¥${t.costCny}</p>` +
     `<p>运行 ${t.runtimeHours} 小时</p><p class="muted">${t.backfillNote}</p>`;
   $('device').hidden = false;
+  renderHouseholdEnergy();
   renderTrend();
 }
 

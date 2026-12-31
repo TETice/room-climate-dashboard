@@ -313,6 +313,19 @@
   .energy-table th, .energy-table td { padding: 0.25em 0.35em 0.25em 0; text-align: left; overflow-wrap: anywhere; }
   .energy-table th[scope="row"] { font-weight: 500; }
   .energy-table thead { color: var(--muted); }
+  .household-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 1rem; }
+  .household-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-block: 1rem; }
+  .energy-tile { padding: 1rem; border: 1px solid var(--line); border-radius: 1rem; }
+  .energy-tile-total { background: var(--humidity-bg); border-color: transparent; }
+  .energy-number { margin-block: 0.5rem; font-size: clamp(1.75rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .energy-number small { font-size: 0.875rem; font-weight: 500; }
+  .energy-tile .muted { margin-top: 0.35rem; }
+  .household-table { margin-block: 0.75rem; table-layout: fixed; }
+  .household-table th, .household-table td { padding-block: 0.65rem; border-bottom: 1px solid var(--line); }
+  .household-table td { text-align: right; }
+  .household-table th:not(:first-child) { text-align: right; }
+  .energy-details summary { width: fit-content; min-height: 44px; padding-block: 0.65rem; cursor: pointer; }
+  .energy-details p + p { margin-top: 0.35rem; }
   @media (max-width: 44rem) {
     .page-header { margin-bottom: 1rem; }
     .readings { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "humidity temperature" "scale scale"; }
@@ -320,6 +333,8 @@
     .advice { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
     .more-tips { grid-column: 1; }
     .charts, .device-grid { grid-template-columns: minmax(0, 1fr); }
+    .household-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .energy-tile-total { grid-column: 1 / -1; }
     .plot + .plot, .device-grid section + section { border-top: 1px solid var(--line); border-inline-start: 0; padding: 1rem 0 0; }
   }
   @media (max-width: 26rem) {
@@ -376,6 +391,44 @@
       </details>
     </section>
   </div>
+  <section class="card" id="household-energy" aria-labelledby="household-title" hidden>
+    <div class="household-heading">
+      <h2 id="household-title">家庭用电总览</h2>
+      <span class="badge">近 7 天 · 估算</span>
+    </div>
+    <p class="muted" id="household-period"></p>
+    <div class="household-summary">
+      <section class="energy-tile energy-tile-total">
+        <h3>总用电</h3>
+        <p class="energy-number"><span id="household-kwh">—</span> <small>度</small></p>
+        <p id="household-cost"></p>
+        <p class="muted" id="household-coverage">空调 + 除湿机</p>
+      </section>
+      <section class="energy-tile">
+        <h3>空调</h3>
+        <p class="energy-number"><span id="ac-kwh">—</span> <small>度</small></p>
+        <p class="muted" id="ac-cost"></p>
+      </section>
+      <section class="energy-tile">
+        <h3>除湿机</h3>
+        <p class="energy-number"><span id="dehumidifier-kwh">—</span> <small>度</small></p>
+        <p class="muted" id="dehumidifier-cost"></p>
+      </section>
+    </div>
+    <h3>每日用电 <span class="muted">/ 度</span></h3>
+    <table class="energy-table household-table">
+      <caption class="visually-hidden">近七天每日空调、除湿机和两台设备合计的用电估算，单位为度</caption>
+      <thead><tr><th scope="col">日期</th><th scope="col">空调</th><th scope="col">除湿机</th><th scope="col">合计</th></tr></thead>
+      <tbody id="household-days"></tbody>
+    </table>
+    <details class="energy-details muted">
+      <summary>统计说明</summary>
+      <p>近 7 天含今天，按北京时间统计。按配置功率 × 已记录开机时长估算，非电表实测；空调默认 1000 W 为示例功率，请按实际配置，变频运行会有误差。</p>
+      <p>— 表示无有效记录；0 表示已记录关机；* 表示当日记录不完整。缺测及超过 1 小时的采集间隔不计入，不含历史回填。</p>
+      <p>空调：<span id="ac-coverage"></span></p>
+      <p>除湿机：<span id="dehumidifier-coverage"></span></p>
+    </details>
+  </section>
   <section class="card trend">
     <div class="trend-toolbar">
       <h2>温湿度趋势</h2>

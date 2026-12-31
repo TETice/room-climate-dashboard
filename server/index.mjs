@@ -14,6 +14,7 @@ const CONFIG = {
   ownerName: process.env.OWNER_NAME || '甜筒',
   ratedLPerDay: Number(process.env.DEHUMIDIFIER_RATED_L_PER_DAY || 13),
   powerW: Number(process.env.DEHUMIDIFIER_POWER_W || 170),
+  airConditionerPowerW: Number(process.env.AIR_CONDITIONER_POWER_W || 1000),
   priceCny: Number(process.env.ELECTRICITY_PRICE_CNY || 1.5),
   backfillStart: process.env.BACKFILL_START || '',
 };
@@ -86,9 +87,76 @@ function recommendations(latest, stats24) {
   if (stats24 && stats24.belowMiteLinePct < 30) tips.push('近 24 小时在抑螨线下的时间占比偏低，床品建议 60°C 热水洗一次杀螨。');
   return tips;
 }
+
+/**
+ * 按北京时间统计含今天在内的近七天设备用电，不将缺测或历史回填计入每日估算。
+ * @param {object[]} readings 全部设备的上报记录
+ * @param {number} now 本次统计截止时间戳
+ * @returns {object} 每日明细、各设备用电及两台设备合计，电量单位为 kWh
+ */
+function householdEnergy(readings, now) {
+  const dayMs = 24 * HOUR, offset = 8 * HOUR;
+  const today = Math.floor((now + offset) / dayMs) * dayMs - offset;
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const start = today - (6 - i) * dayMs;
+    return { date: new Date(start + offset).toISOString().slice(0, 10), start, end: Math.min(start + dayMs, now) };
+  });
+  const devices = [
+    { source: 'air-conditioner', name: '空调', powerW: CONFIG.airConditionerPowerW },
+    { source: 'dehumidifier', name: '除湿机', powerW: CONFIG.powerW },
+  ];
+  // 保留未知开关记录作为区间边界，防止把采集失败前的开机状态延续到缺测时段。
+  const usage = devices.map(device => {
+    const rows = readings.filter(r => r.source === device.source || (device.source === 'dehumidifier' && r.source == null))
+      .sort((a, b) => a.ts - b.ts);
+    return days.map(day => {
+      let hours = 0, knownHours = 0;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const next = rows[i + 1]?.ts ?? now;
+        if (typeof row.on !== 'boolean' || next - row.ts > HOUR) continue;
+        const duration = Math.max(0, Math.min(next, day.end) - Math.max(row.ts, day.start)) / HOUR;
+        knownHours += duration;
+        if (row.on) hours += duration;
+      }
+      return { hours, knownHours, kwh: hours * device.powerW / 1000 };
+    });
+  });
+  const round = value => +value.toFixed(2);
+  /**
+   * 汇总设备或日期范围，保留未上报与已记录关机（零耗电）的区别。
+   * @param {object[]} entries 待汇总的原始时长和电量
+   * @param {number} expectedHours 统计范围应覆盖的设备小时数
+   * @returns {object} 已记录时段的用电估算及覆盖完整性，没有有效时段时返回 null 电量
+   */
+  function summarize(entries, expectedHours = (now - days[0].start) / HOUR) {
+    const known = entries.reduce((sum, entry) => sum + entry.knownHours, 0);
+    const kwh = entries.reduce((sum, entry) => sum + entry.kwh, 0);
+    return {
+      runtimeHours: round(entries.reduce((sum, entry) => sum + entry.hours, 0)),
+      knownHours: round(known),
+      complete: known >= expectedHours - 1e-8,
+      kwh: known > 0 ? round(kwh) : null,
+      costCny: known > 0 ? round(kwh * CONFIG.priceCny) : null,
+    };
+  }
+  return {
+    timeZone: 'Asia/Shanghai',
+    startDate: days[0].date,
+    endDate: days.at(-1).date,
+    total: summarize(usage.flat(), (now - days[0].start) / HOUR * devices.length),
+    devices: devices.map((device, i) => ({ ...device, ...summarize(usage[i]) })),
+    daily: days.map((day, i) => ({
+      date: day.date,
+      total: summarize(usage.map(entries => entries[i]), (day.end - day.start) / HOUR * devices.length),
+      devices: devices.map((device, j) => ({ source: device.source, ...summarize([usage[j][i]], (day.end - day.start) / HOUR) })),
+    })),
+  };
+}
+
 function dashboard() {
   const now = Date.now();
-  const readings = [...db.readings].sort((a, b) => a.ts - b.ts);
+  const readings = db.readings.filter(r => r.source !== 'air-conditioner').sort((a, b) => a.ts - b.ts);
   const latest = [...readings].reverse().find(r => r.humidity != null) || null;
   const stats24 = windowStats(readings, now - 24 * HOUR);
   const stats7d = windowStats(readings, now - 7 * 24 * HOUR);
@@ -117,6 +185,7 @@ function dashboard() {
     efficiency: efficiency(latest?.temperature, latest?.humidity),
     energyEstimate: { perHour: energy(1), per8h: energy(8), per24h: energy(24) },
     totalEnergy: { ...energy(totalHours), backfillHours: +backfillHours.toFixed(1), recordedHours: recorded.hours, backfillNote: backfillHours ? '含回填估算段（接入起按连续运行算），其余按记录的真实开机时长累计。' : '按记录的真实开机时长累计。' },
+    householdEnergy: householdEnergy(db.readings, now),
     recommendations: recommendations(latest, stats24),
   };
 }
@@ -141,6 +210,8 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     let body;
     try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'invalid json' }); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { error: 'invalid reading' });
+    if (body.on != null && typeof body.on !== 'boolean') return send(res, 400, { error: 'on must be boolean or null' });
     // 主数据以除湿机实时读数为准；读不到时 humidity/temperature 传 null 并带 error，曲线留缺口不补点。
     const reading = {
       ts: body.ts ? Date.parse(body.ts) : Date.now(),
