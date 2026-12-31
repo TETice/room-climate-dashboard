@@ -5,40 +5,285 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>房间温湿度看板</title>
 <style>
-  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:#faf6ef; color:#3a332a; margin:0; padding:20px; }
-  main { max-width: 880px; margin: 0 auto; }
-  .card { background:#fffdf8; border:1px solid #eadfca; border-radius:16px; padding:18px 20px; margin:14px 0; box-shadow:0 2px 10px rgba(120,90,40,.06); }
-  .big { font-size:64px; font-weight:700; line-height:1; }
-  .muted { color:#8a7d68; font-size:13px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
-  button { border:1px solid #d8c9a8; background:#fff; border-radius:999px; padding:6px 16px; cursor:pointer; }
-  button.active { background:#b98a44; color:#fff; border-color:#b98a44; }
-  svg { width:100%; height:180px; }
-  li { margin:6px 0; }
+  :root {
+    color-scheme: light dark;
+    --canvas: #f1f4f9;
+    --surface: #fff;
+    --ink: #142036;
+    --muted: #526176;
+    --line: #dfe5ee;
+    --subtle: #e9eef6;
+    --humidity: #2459b7;
+    --humidity-bg: #dce9fc;
+    --temperature: #9a4b28;
+    --watch: #78501d;
+    --watch-bg: #f7ebd8;
+    --alert: #a03243;
+    --alert-bg: #f8e1e5;
+    --reference: #5e7087;
+    --card-padding: clamp(1rem, 3vw, 1.75rem);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #111620;
+      --surface: #1b2432;
+      --ink: #eff4ff;
+      --muted: #b2bfd2;
+      --line: #364154;
+      --subtle: #263347;
+      --humidity: #9abaff;
+      --humidity-bg: #2c4263;
+      --temperature: #ffc09d;
+      --watch: #ffd08d;
+      --watch-bg: #493823;
+      --alert: #ffacb5;
+      --alert-bg: #4b2c38;
+      --reference: #9aa9bd;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 1.0625rem/1.5 system-ui, "Microsoft YaHei", sans-serif;
+  }
+  main { max-width: 70rem; margin: auto; padding: clamp(1.5rem, 5vw, 3.5rem) clamp(0.75rem, 4vw, 2rem); }
+  h1, h2, h3, p, dl, dd { margin: 0; }
+  h1 { font-size: clamp(1.8rem, 4vw, 2.75rem); line-height: 1.15; letter-spacing: -.025em; overflow-wrap: anywhere; }
+  h2 { font-size: 1.25rem; line-height: 1.3; }
+  h3 { font-size: 1rem; line-height: 1.35; }
+  .page-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.625rem 1rem; margin-bottom: 1.35rem; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.65rem; }
+  .muted { color: var(--muted); font-size: .875rem; }
+  .badge, .zone { border-radius: 999px; padding: 0.2em 0.7em; font-size: .8125rem; font-weight: 650; }
+  .badge { background: var(--subtle); color: var(--muted); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 1.5rem;
+    margin-top: 1rem;
+    padding: var(--card-padding);
+  }
+  .current { padding: 0; }
+  .readings {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas: "humidity temperature" "scale temperature";
+    gap: 0.75rem var(--card-padding);
+    padding: var(--card-padding);
+  }
+  .reading-humidity { grid-area: humidity; color: var(--humidity); }
+  .reading-temperature { grid-area: temperature; color: var(--temperature); border-inline-start: 1px solid var(--line); padding-inline-start: var(--card-padding); }
+  .reading-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.65rem; }
+  .reading-label h2 { font-size: 1rem; color: var(--ink); }
+  .zone { background: var(--humidity-bg); color: var(--humidity); }
+  .current[data-tone="watch"] .zone { background: var(--watch-bg); color: var(--watch); }
+  .current[data-tone="alert"] .zone { background: var(--alert-bg); color: var(--alert); }
+  .value {
+    margin-top: 0.4rem;
+    font-size: clamp(2.25rem, 7vw, 5.125rem);
+    font-weight: 700;
+    line-height: 1.04;
+    letter-spacing: -.055em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .unit { margin-left: .15em; font-size: .39em; font-weight: 650; letter-spacing: 0; }
+  .humidity-scale { grid-area: scale; }
+  .scale-track {
+    position: relative;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: linear-gradient(to right, var(--alert-bg) 40%, var(--humidity-bg) 40% 50%, var(--watch-bg) 50% 65%, var(--alert-bg) 65%);
+  }
+  .scale-marker {
+    position: absolute;
+    top: 50%;
+    left: var(--humidity-position);
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+    transform: translate(-50%, -50%);
+  }
+  .scale-ticks { position: relative; min-height: 1.4em; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+  .scale-ticks span { position: absolute; transform: translateX(-50%); }
+  .scale-ticks span:first-child { left: 40%; }
+  .scale-ticks span:last-child { left: 65%; }
+  .advice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 0.85rem;
+    border-top: 1px solid var(--line);
+    padding: 0.9rem var(--card-padding);
+  }
+  .advice h2 { align-self: baseline; font-size: 1rem; }
+  .advice p { overflow-wrap: anywhere; }
+  .more-tips { grid-column: 2; }
+  .more-tips summary {
+    box-sizing: border-box;
+    width: fit-content;
+    min-height: 44px;
+    min-width: 44px;
+    padding-block: 0.75em;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .more-tips ul { margin: 0 0 0.25rem; padding-inline-start: 1.25em; }
+  .more-tips li + li { margin-top: 0.25rem; }
+  .section-head, .plot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .range { display: inline-grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem; max-width: 100%; padding: 0.2rem; border-radius: 0.875rem; background: var(--subtle); }
+  .range button {
+    border: 0;
+    border-radius: 0.65rem;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.35em 0.8em;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: .875rem;
+    cursor: pointer;
+  }
+  .range button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
+  .range button:hover, .more-tips summary:hover { color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--card-padding); margin-top: 1.125rem; }
+  .plot-humidity { --plot-color: var(--humidity); }
+  .plot-temperature { --plot-color: var(--temperature); }
+  .plot-head h3 { color: var(--plot-color); }
+  .plot-key { font-size: .8125rem; }
+  .plot svg { display: block; width: 100%; margin-top: 0.5rem; }
+  .chart-axis { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .chart-grid { stroke: var(--line); }
+  .chart-reference { stroke: var(--reference); stroke-dasharray: 4 4; }
+  .chart-line { stroke: var(--plot-color); stroke-width: 2.5; }
+  .plot-empty { display: grid; place-items: center; min-height: 7rem; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.65rem;
+    margin-top: 0.75rem;
+    padding-top: 0.875rem;
+    border-top: 1px solid var(--line);
+  }
+  .stats dt { color: var(--muted); font-size: .8125rem; }
+  .stats dd { font-size: 1.125rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .device-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--card-padding);
+    margin-top: 1rem;
+  }
+  .device-grid section + section { border-inline-start: 1px solid var(--line); padding-inline-start: var(--card-padding); }
+  .device-grid p { margin-top: 0.35rem; overflow-wrap: anywhere; }
+  .device-grid strong { font-size: 1.3em; font-variant-numeric: tabular-nums; }
+  .energy-table { width: 100%; border-collapse: collapse; margin-top: 0.35rem; font-size: .875rem; font-variant-numeric: tabular-nums; }
+  .energy-table th, .energy-table td { padding: 0.25em 0.35em 0.25em 0; text-align: left; overflow-wrap: anywhere; }
+  .energy-table th[scope="row"] { font-weight: 500; }
+  .energy-table thead { color: var(--muted); }
+  @media (max-width: 44rem) {
+    .page-header { margin-bottom: 1rem; }
+    .readings { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "humidity temperature" "scale scale"; }
+    .reading-label { min-height: 1.75em; }
+    .advice { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+    .more-tips { grid-column: 1; }
+    .charts, .device-grid { grid-template-columns: minmax(0, 1fr); }
+    .plot + .plot, .device-grid section + section { border-top: 1px solid var(--line); border-inline-start: 0; padding: 1rem 0 0; }
+  }
+  @media (max-width: 26rem) {
+    .chart-axis { font-size: 15px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (prefers-contrast: more) {
+    :root { --muted: var(--ink); --line: var(--reference); }
+  }
+  @media (forced-colors: active) {
+    .range button[aria-pressed="true"] { outline: 2px solid ButtonText; outline-offset: -2px; }
+    .scale-track { border: 1px solid GrayText; }
+    .scale-marker { background: CanvasText; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1 id="title">房间温湿度看板</h1>
-  <p class="muted" id="seed-note"></p>
+  <header class="page-header">
+    <h1 id="title">房间温湿度</h1>
+    <div class="meta">
+      <span class="muted" id="latest-meta" role="status">载入中…</span>
+      <span class="badge" id="seed-note" hidden>示例数据</span>
+    </div>
+  </header>
+  <div class="card current" id="current">
+    <div class="readings">
+      <section class="reading-humidity">
+        <div class="reading-label">
+          <h2>当前湿度</h2>
+          <span class="zone" id="zone" hidden></span>
+        </div>
+        <p class="value"><span id="humidity">—</span><span class="unit" id="humidity-unit" hidden>%</span></p>
+      </section>
+      <section class="reading-temperature">
+        <div class="reading-label"><h2>当前温度</h2></div>
+        <p class="value"><span id="temperature">—</span><span class="unit" id="temperature-unit" hidden>°C</span></p>
+      </section>
+      <div class="humidity-scale" id="humidity-scale" aria-hidden="true" hidden>
+        <div class="scale-track"><span class="scale-marker"></span></div>
+        <div class="scale-ticks muted"><span>40%</span><span>65%</span></div>
+      </div>
+    </div>
+    <section class="advice" id="advice" hidden>
+      <h2>除湿建议</h2>
+      <p id="main-tip"></p>
+      <details class="more-tips muted" id="more-tips" hidden>
+        <summary>更多建议</summary>
+        <ul id="tips"></ul>
+      </details>
+    </section>
+  </div>
   <section class="card">
-    <div class="muted">当前湿度（除湿机实时读数）</div>
-    <div class="big"><span id="humidity">--</span><small style="font-size:28px">%</small></div>
-    <div id="zone"></div>
-    <div class="muted" id="latest-meta"></div>
+    <div class="section-head">
+      <h2>温湿度趋势</h2>
+      <div class="range" role="group" aria-label="趋势时间范围">
+        <button type="button" id="btn-24h" aria-pressed="true">24 小时</button>
+        <button type="button" id="btn-7d" aria-pressed="false">7 天</button>
+      </div>
+    </div>
+    <div class="charts">
+      <div class="plot plot-humidity">
+        <div class="plot-head"><h3>湿度</h3><span class="muted plot-key">50% 抑螨 · 40% 偏干</span></div>
+        <div id="chart-humidity"><p class="muted plot-empty">载入中…</p></div>
+      </div>
+      <div class="plot plot-temperature">
+        <div class="plot-head"><h3>温度</h3></div>
+        <div id="chart-temperature"><p class="muted plot-empty">载入中…</p></div>
+      </div>
+    </div>
+    <dl class="stats" id="stats" aria-label="湿度统计" hidden>
+      <div><dt>平均湿度</dt><dd id="avg-humidity"></dd></div>
+      <div><dt>最高</dt><dd id="max-humidity"></dd></div>
+      <div><dt>最低</dt><dd id="min-humidity"></dd></div>
+      <div><dt title="湿度低于 50% 的记录占比">低于 50%</dt><dd id="below-mite-line"></dd></div>
+    </dl>
   </section>
-  <section class="card">
-    <button id="btn-24h" class="active">24 小时</button>
-    <button id="btn-7d">7 天</button>
-    <h3>湿度趋势</h3><div id="chart-humidity"></div>
-    <h3>温度趋势</h3><div id="chart-temperature"></div>
-    <div class="muted" id="stats"></div>
-  </section>
-  <section class="card"><h3>除湿建议</h3><ul id="tips"></ul></section>
-  <section class="grid">
-    <div class="card"><h3>除湿能效比</h3><div id="efficiency"></div></div>
-    <div class="card"><h3>电量消耗估计</h3><div id="energy"></div></div>
-    <div class="card"><h3>总耗电量</h3><div id="total"></div></div>
+  <section class="card" id="device" hidden>
+    <h2>能效与用电</h2>
+    <div class="device-grid">
+      <section><h3>除湿能效</h3><div id="efficiency"></div></section>
+      <section>
+        <h3>用电估算</h3>
+        <p class="muted" id="energy-config"></p>
+        <table class="energy-table">
+          <thead><tr><th scope="col">时长</th><th scope="col">用电</th><th scope="col">电费</th></tr></thead>
+          <tbody id="energy"></tbody>
+        </table>
+      </section>
+      <section><h3>累计用电</h3><div id="total"></div></section>
+    </div>
   </section>
 </main>
 <script src="/client/app.js"></script>
